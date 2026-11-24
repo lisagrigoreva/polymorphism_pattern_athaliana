@@ -1,0 +1,36 @@
+CFG cfg_bkgd_redo/chr4.t0.00010000.cfg  TOKEN athaliana_10kb_self99.chr4.t0.00010000  start Wed Nov 18 16:42:15 CET 2026
+Reading config
+CHR_PARTITION_INDEX=-1
+CHR_PARTITION_LENGTH=-1
+CHR_PARTITION_START=1
+CHR_PARTITION_END=18585056
+BKGD_SCALE=100
+BKGD_INTERP_MAX_DIST=0.0001
+BKGD_CHANGE_THRESH=0.02
+BKGD_OFFSET=0.01
+t=0.0001
+u=7.4e-09
+creating interp tab for blk 2nd deriv integrals
+creating interp tab for site 2nd deriv integrals
+creating interp tab for blk integrals
+creating interp tab for site integrals
+creating interp tab for blk 1st deriv integrals
+creating interp tab for site 1st deriv integrals
+retrieving recombination rates
+1 extra blocks created to fill gaps in genetic map
+calculating conserved rec dists
+reading list of conserved region: read 21590 regions associated with chromsome chr4; ignored 0 regions associated with other chromosomes.
+total conserved sites summed over conserved regions: 5132290
+total recomb dist for chr4: 0.0204388M
+startup time (minutes) = 0.033
+calculating b vals
+initial pos=1
+....................................................................................................
+n_segs=11263, seg_sum=18585056, pos=18585057, b_len=2
+b calculation time (minutes) = 0.950
+freeing recombination distances
+freeing conserved blocks
+freeing parameters and interpolation tables
+freeing analysis and config
+shutdown time (minutes) = 0.000
+DONE Wed Nov 18 16:43:14 CET 2026

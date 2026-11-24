@@ -1,0 +1,69 @@
+#CHROMOSOME_NAME=chr2
+#CHROMOSOME_LENGTH=19698289
+#CHR_PARTITION_INDEX=-1
+#CHR_PARTITION_LENGTH=-1
+#OUTPUT_DIR=/groups/nordborg/projects/genome_organization/manuscript/polymorphism_pattern_athaliana/scripts/09_background_selection/precalc_bmaps_redo/
+#OUTPUT_TOKEN=athaliana_10kb_self99.chr2.t0.03162278
+#RECOMB_RATE_TABLE=/groups/nordborg/projects/genome_organization/manuscript/polymorphism_pattern_athaliana/scripts/09_background_selection/gmap_10kb_filled/chr2.rectab.txt
+#RECOMB_RATE_SCALE=1.980198019801982e-10
+#CONS_TABLE=/groups/nordborg/projects/selfing/bckg_sel/HumanLinkedSelectionMaps/athaliana/bsanno/chr2.bsanno.merged.bed
+#PARAM_T=0.03162278
+#PARAM_U=7.4e-09
+#PARAM_T_DIST_TYPE=POINT
+#BKGD_SCALE=100.0
+#BKGD_CHANGE_THRESH=0.02
+#BKGD_OFFSET=0.01
+#BKGD_INTERP_MAX_DIST=0.0001
+#ENFORCE_BGI_PTS=0
+#USE_SUM_APPROXIMATION=0
+#BKGD_PARAM_MAX_SUM_THRESH=0.001
+#CALC_BKGD_EXECUTABLE=/groups/nordborg/projects/selfing/bckg_sel/HumanLinkedSelectionMaps/debug_bkgd/src/calc_bkgd
+63 10767
+64 196546
+65 202213
+66 208757
+67 212924
+68 215606
+69 235182
+70 228636
+71 230786
+72 230924
+73 377691
+74 404129
+75 1063860
+76 1308263
+77 641232
+78 399471
+79 243200
+80 239763
+81 235939
+82 265224
+83 304966
+84 314830
+85 401281
+86 561555
+87 586232
+88 628981
+89 874317
+90 1058394
+91 2011673
+90 1014600
+89 693849
+88 515935
+87 327571
+86 310663
+85 321390
+84 424389
+83 384482
+82 238417
+81 169954
+80 169710
+79 161786
+78 163672
+77 158940
+76 155294
+75 153407
+74 149150
+73 146893
+72 143423
+71 1422

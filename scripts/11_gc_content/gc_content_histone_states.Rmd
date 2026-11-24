@@ -1,0 +1,182 @@
+---
+title: "gc_content_and_histone_states"
+output: html_document
+date: "2026-11-19"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+library(data.table)
+gc100 <- fread("/groups/nordborg/projects/genome_organization/manuscript/polymorphism_pattern_athaliana/scripts/11_gc_content/gc_100kb.txt", col.names = c("chromosome", "window", "gc"))
+diversity <-fread("/groups/nordborg/projects/genome_organization/manuscript/04_output/002_diversity_thaliana/4fol_sites_thal_27g_tair10_based_1to1_genes_pi_500mbp_250_sliding_windows.txt")
+centromeres <- read.csv2('/groups/nordborg/projects/genome_organization/manuscript/01_data/tair10/centr_boundaries_wlodzimierz2023.txt',header=T, sep="\t")
+centromeres$start <- as.numeric(centromeres$start)
+centromeres$stop <-as.numeric(centromeres$stop)
+centromeres <- centromeres %>% mutate(chromosome = paste0("Chr", chrom))
+## Add peri-centromeres defined based on the heterochtomatin 
+peri.centromeres <- read.csv2('/groups/nordborg/projects/genome_organization/manuscript/04_output/001_chromatin_states/chromatin_states_in_windows_500kb_250kb_sliding.csv',header=T, sep=";")
+## Read ancestral centromeres
+ancestral_centromeres <- read.table("/groups/nordborg/projects/genome_organization/manuscript/01_data/mn47/centromeres_transferred_to_tair10.txt", header=T, sep=";", row.names = 1) %>% na.omit()
+head(ancestral_centromeres) 
+
+```
+
+```{r}
+gc_slide <- data.frame()
+for (chr in unique(gc100$chromosome)) {
+  g <- gc100[gc100$chromosome == chr, ][order(window)]
+  for (s in seq(0, max(g$window) - 4, by = 2)) {
+    blocks <- g$window >= s & g$window <= s + 4
+    gc_slide <- rbind(gc_slide, data.frame(chromosome = chr,
+                                           window_start = s * 100000 + 1,
+                                           window_end   = (s + 5) * 100000,
+                                           gc = mean(g$gc[blocks])))
+  }
+}
+head(gc_slide)
+head(diversity)
+```
+
+
+```{r}
+library(dplyr); library(ggplot2)
+
+#### 1. pi: mask centromeres (+/- 250 kb), left/right, per-chromosome median ####
+div_pi <- diversity %>%
+  left_join(centromeres %>% dplyr::select(chromosome, centr_start = start, centr_stop = stop),
+            by = "chromosome") %>%
+  mutate(in_centr = window_start <= centr_stop + 250000 & window_end >= centr_start - 250000,
+         pi       = ifelse(in_centr, NA, avg_pi_window),
+         region   = case_when(window_end   < centr_start - 250000 ~ "left",
+                              window_start > centr_stop  + 250000 ~ "right")) %>%
+  group_by(chromosome) %>%
+  mutate(med_pi   = median(pi, na.rm = TRUE),
+         above_pi = pmax(pi, med_pi)) %>%
+  ungroup()
+
+#### 2. map GC onto the pi scale: gc_scaled = a + b * gc ####
+pi_rng <- range(div_pi$pi, na.rm = TRUE)
+gc_rng <- range(gc_slide$gc, na.rm = TRUE)
+b <- diff(pi_rng) / diff(gc_rng)
+a <- pi_rng[1] - b * gc_rng[1]
+
+#### 3. GC: same masking, scaled, per-chromosome median ####
+div_gc <- gc_slide %>%
+  left_join(centromeres %>% dplyr::select(chromosome, centr_start = start, centr_stop = stop),
+            by = "chromosome") %>%
+  mutate(in_centr  = window_start <= centr_stop + 250000 & window_end >= centr_start - 250000,
+         gc_scaled = ifelse(in_centr, NA, a + b * gc),
+         region    = case_when(window_end   < centr_start - 250000 ~ "left",
+                               window_start > centr_stop  + 250000 ~ "right")) %>%
+  group_by(chromosome) %>%
+  mutate(med_gc   = median(gc_scaled, na.rm = TRUE),
+         above_gc = pmax(gc_scaled, med_gc)) %>%
+  ungroup()
+
+#### 4. plot ####
+col_pi <- "#053061"
+col_gc <- "#8E1EA2"
+
+p_gc <- ggplot() +
+  geom_rect(data = centromeres,
+            aes(xmin = (start - 250000) / 1e6, xmax = (stop + 250000) / 1e6, ymin = -Inf, ymax = Inf),
+            fill = "darkgrey", alpha = 0.3) +
+  geom_rect(data = ancestral_centromeres,
+            aes(xmin = start / 1e6, xmax = stop / 1e6, ymin = -Inf, ymax = Inf),
+            fill = "#2F4A63", alpha = 0.4) +
+  # pi
+  geom_ribbon(data = div_pi, aes(window_start / 1e6, ymin = med_pi, ymax = above_pi),
+              fill = col_pi, alpha = 0.3, na.rm = TRUE) +
+  geom_hline(data = div_pi, aes(yintercept = med_pi), linetype = "dashed", colour = col_pi, linewidth = 0.5) +
+  geom_point(data = div_pi, aes(window_start / 1e6, pi), size = 0.8, colour = col_pi, na.rm = TRUE) +
+  geom_smooth(data = filter(div_pi, !is.na(region)), aes(window_start / 1e6, pi, group = region),
+              method = "loess", span = 0.2, colour = col_pi, se = FALSE, na.rm = TRUE) +
+  # GC
+  geom_ribbon(data = div_gc, aes(window_start / 1e6, ymin = med_gc, ymax = above_gc),
+              fill = col_gc, alpha = 0.3, na.rm = TRUE) +
+  geom_hline(data = div_gc, aes(yintercept = med_gc), linetype = "dashed", colour = col_gc, linewidth = 0.5) +
+  geom_point(data = div_gc, aes(window_start / 1e6, gc_scaled), size = 0.8, colour = col_gc, na.rm = TRUE) +
+  geom_smooth(data = filter(div_gc, !is.na(region)), aes(window_start / 1e6, gc_scaled, group = region),
+              method = "loess", span = 0.2, colour = col_gc, se = FALSE, na.rm = TRUE) +
+  scale_y_continuous(name = expression(pi ~ "thaliana"),
+                     labels = function(x) format(x, scientific = FALSE),
+                     sec.axis = sec_axis(~ (. - a) / b, name = "GC content")) +
+  facet_wrap(~ chromosome, scales = "free_x", nrow = 1) +
+  labs(x = "Position (Mb)") +
+  theme_bw(base_size = 16) +
+  theme(strip.background   = element_blank(),
+        axis.title.y.left  = element_text(color = col_pi),
+        axis.text.y.left   = element_text(color = col_pi),
+        axis.title.y.right = element_text(color = col_gc),
+        axis.text.y.right  = element_text(color = col_gc))
+
+p_gc
+
+ggsave("/groups/nordborg/projects/genome_organization/manuscript/04_output/figures/pi_gc_thal_allchr.png",
+       plot = p_gc, width = 300, height = 100, units = "mm", dpi = 600,
+       device = png, type = "cairo", bg = "white")
+```
+## Add expression
+```{r}
+expression <- fread("/groups/nordborg/projects/genome_organization/manuscript/04_output/expression_3_tissues/expression_3_tissues_orth_genes_500kb_not_sliding.csv")
+expression <- as.data.frame(expression)
+expression<-expression[expression$tissue=="R",]
+histone_states <- fread("/groups/nordborg/projects/genome_organization/manuscript/04_output/001_chromatin_states/chromatin_states_in_windows_500kb_not_sliding_all_info.csv")
+
+```
+
+```{r}
+library(data.table); library(dplyr); library(ggplot2)
+
+#### 1. Data ####
+histone_states <- fread("/groups/nordborg/projects/genome_organization/manuscript/04_output/001_chromatin_states/chromatin_states_in_windows_500kb_not_sliding_all_info.csv",
+                        dec = ",") %>% as.data.frame() %>%
+  mutate(chromosome   = paste0("Chr", chrom),
+         window_start = as.numeric(window_start),
+         window_end   = as.numeric(window_end),
+         pct          = as.numeric(gsub(",", ".", pct)),
+         mid          = (window_start + window_end) / 2,
+         merged_state = factor(merged_state, levels = c("I", "FH", "E", "CH")))   # stacking order
+
+expr_ros <- fread("/groups/nordborg/projects/genome_organization/manuscript/04_output/expression_3_tissues/expression_3_tissues_orth_genes_500kb_not_sliding.csv",
+                  dec = ",") %>% as.data.frame() %>%
+  filter(tissue == "R") %>%
+  transmute(chromosome = chr_thal,
+            mid        = window_start - 1 + 250000,
+            expr       = as.numeric(gsub(",", ".", expression)))
+
+color_map <- histone_states %>% distinct(merged_state, color)
+color_map <- setNames(color_map$color, color_map$merged_state)
+
+scale_factor <- 100 / max(expr_ros$expr, na.rm = TRUE)     # expression on the 0-100 % scale
+
+#### 2. Plot ####
+p_states <- ggplot(histone_states, aes(x = mid / 1e6, y = pct, fill = merged_state)) +
+  geom_col(width = 0.5, colour = "black", linewidth = 0.2) +            # bars touch: width = window size
+  geom_line(data = expr_ros, aes(x = mid / 1e6, y = expr * scale_factor),
+            inherit.aes = FALSE, colour = "white", linewidth = 1.6) +   # white halo for contrast
+  geom_line(data = expr_ros, aes(x = mid / 1e6, y = expr * scale_factor),
+            inherit.aes = FALSE, colour = "black", linewidth = 0.7) +
+  scale_fill_manual(values = color_map, name = "Chromatin state") +
+  scale_y_continuous(name = "% of window", expand = c(0, 0),
+                     sec.axis = sec_axis(~ . / scale_factor, name = "Expression (rosette)")) +
+  scale_x_continuous(expand = c(0, 0)) +
+  facet_wrap(~ chromosome, scales = "free_x", nrow = 1) +
+  labs(x = "Position (Mb)") +
+  theme_bw(base_size = 16) +
+  theme(strip.background = element_blank(),
+        legend.position  = "bottom")
+
+p_states
+
+ggsave("/groups/nordborg/projects/genome_organization/manuscript/04_output/figures/chromatin_states_expression_rosette.png",
+       plot = p_states, width = 300, height = 110, units = "mm", dpi = 600,
+       device = png, type = "cairo", bg = "white")
+```
+
+
+
+

@@ -89,3 +89,73 @@ result_clean <- result_clean[!(duplicated(result_clean$lyrata_id)   | duplicated
 
 write.table(result_clean, "/groups/nordborg/projects/genome_organization/manuscript/04_output/orthologous_genes/pannagram_simsearch/lyata_mn47_v2_thaliana_tair10_only_unique_thal_lyr.csv", quote = F, row.names = F)
 ```
+## Get location of A. lyrata centromeres 
+```{r}
+coordinates_athaliana <- read.table("/groups/nordborg/projects/genome_organization/manuscript/04_output/orthologous_genes/pannagram_simsearch/1to1orth_genes_thaliana_lyrata.csv", header=T, sep=",")
+# Read centromeres thaliana
+centromeres <- read.csv2('/groups/nordborg/projects/genome_organization/manuscript/01_data/tair10/centr_boundaries_wlodzimierz2023.txt',header=T, sep="\t")
+centromeres$start <- as.numeric(centromeres$start)
+centromeres$stop <-as.numeric(centromeres$stop)
+centromeres <- centromeres %>% mutate(chromosome = paste0("Chr", chrom))
+
+## Read centromeres lyrata
+centromeres_lyrata <- read.csv2("/groups/nordborg/projects/genome_organization/manuscript/01_data/mn47/centromere_boundaries_wlodzimierz2023.txt",header=T, sep="\t") %>% filter(Accession=="MN47")
+centromeres_lyrata$start <- as.numeric(centromeres_lyrata$start)
+centromeres_lyrata$stop <-as.numeric(centromeres_lyrata$end)
+```
+## Find a correspondance
+```{r}
+orthologous_genes <- read.table("/groups/nordborg/projects/genome_organization/manuscript/04_output/orthologous_genes/pannagram_simsearch/1to1orth_genes_thaliana_lyrata.csv", sep=",", header=T)
+
+orthologous_genes$lyrata_chr <- case_when(
+  orthologous_genes$lyrata_chr == "CALYLY010000001.1" ~ "Chr1",
+  orthologous_genes$lyrata_chr == "CALYLY010000112.1" ~ "Chr2",
+  orthologous_genes$lyrata_chr == "CALYLY010000223.1" ~ "Chr3",
+  orthologous_genes$lyrata_chr == "CALYLY010000334.1" ~ "Chr4",
+  orthologous_genes$lyrata_chr == "CALYLY010000445.1" ~ "Chr5",
+  orthologous_genes$lyrata_chr == "CALYLY010000556.1" ~ "Chr6",
+  orthologous_genes$lyrata_chr == "CALYLY010000667.1" ~ "Chr7",
+  orthologous_genes$lyrata_chr == "CALYLY010000762.1" ~ "Chr8",
+  TRUE ~ orthologous_genes$lyrata_chr)
+
+```
+
+
+```{r}
+library(dplyr)
+
+lift <- function(chr, s, e) {
+  g     <- orthologous_genes %>% filter(lyrata_chr == chr, thaliana_id != "AT2G10606")  # drop bad gene here
+  left  <- g %>% filter(lyrata_end   < s) %>% slice_max(lyrata_end,   n = 1)  # last gene before centromere
+  right <- g %>% filter(lyrata_start > e) %>% slice_min(lyrata_start, n = 1)  # first gene after centromere
+  data.frame(lyr_chr        = chr,
+             lyr_cen_start  = s,
+             lyr_cen_end    = e,
+             left_gene      = left$thaliana_id,
+             left_lyr_end   = left$lyrata_end,            # where the left gene ends in lyrata
+             left_gap    = (s - left$lyrata_end) , # distance to centromere start
+             right_gene     = right$thaliana_id,
+             right_lyr_start= right$lyrata_start,
+             right_gap   = (right$lyrata_start - e) ,
+             left_chr  = left$chr_thal,  left_pos  = left$end_thal,
+             right_chr = right$chr_thal, right_pos = right$star_thal)
+}
+
+anc <- do.call(rbind, Map(lift, centromeres_lyrata$chr, centromeres_lyrata$start, centromeres_lyrata$end))
+
+anc$chromosome <- ifelse(anc$left_chr == anc$right_chr, anc$left_chr, NA)
+anc$start      <- pmin(anc$left_pos, anc$right_pos)
+anc$stop       <- pmax(anc$left_pos, anc$right_pos)
+
+anc[, c("lyr_chr", "lyr_cen_start", "lyr_cen_end",
+        "left_gene", "left_gap", "right_gene", "right_gap",
+        "chromosome", "start", "stop")]
+
+anc <- anc[rownames(anc) != "Chr21", ]
+
+
+write.csv2(anc, "/groups/nordborg/projects/genome_organization/manuscript/01_data/mn47/centromeres_transferred_to_tair10.txt")
+```
+
+
+

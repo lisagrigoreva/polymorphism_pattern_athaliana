@@ -116,8 +116,8 @@ colnames(genes_athaliana) <- c("chr_thal", "star_thal", "end_thal", "gene_id_tha
 ## Connect coordinates to genes 
 pannagram_1_1_genes <- inner_join(pannagram_1_1_genes,genes_athaliana, by=c("thaliana_id"="gene_id_thal"))
 
-#df_long_orth_genes <- df_long$gene %in% pannagram_1_1_genes$thaliana_id
-#df_long <- df_long[df_long_orth_genes,]
+df_long_orth_genes <- df_long$gene %in% pannagram_1_1_genes$thaliana_id
+df_long <- df_long[df_long_orth_genes,]
 # Assign each gene to a 300kb window
 df_long <- df_long %>%
   dplyr::mutate(
@@ -393,6 +393,208 @@ ggsave("/groups/nordborg/projects/genome_organization/manuscript/04_output/figur
        width = 250, height = 160, units = "mm", dpi = 600,
        device = png, type = "cairo", bg = "white")
 ```
+### Expression pattern in another datasets ###
+
+```{r}
+expression_from_db <- fread("/groups/nordborg/projects/genome_organization/manuscript/01_data/expression_thaliana/E-MTAB-7978-query-results.tpmss.tsv")
+```
+
+```{r}
+library(data.table); library(dplyr); library(tidyr); library(ggplot2)
+
+# 1. Gene coordinates (same GFF as before)
+gff   <- fread("/groups/nordborg/projects/ddm1_resilencing/11_resources/ref_genome/TAIR10_GFF3_genes_transposons.gff")[V3 == "gene"]
+genes <- data.frame(chr   = gff$V1,
+                    start = gff$V4,
+                    end   = gff$V5,
+                    gene  = sub(".*ID=([^;]+);.*", "\\1", gff$V9))
+
+# 2. Pericentromere labels
+peri <- data.frame(chr     = paste0("Chr", 1:5),
+                   p_start = c(8500000, 0, 9250000, 1000000, 8500000),
+                   p_end   = c(24500000, 10500000, 17250000, 11000000, 18000000))
+
+genes <- inner_join(genes, peri, by = "chr") %>%          # drops ChrC / ChrM
+  mutate(region = ifelse(start <= p_end & end >= p_start, "Pericentromere", "Arm"))
+
+# 3. Long format: one row per gene x sample, log2(x + 1)
+long <- expression_from_db %>%
+  dplyr::select(gene = `Gene ID`, -`Gene Name`, everything()) %>%
+  dplyr::select(-`Gene Name`) %>%
+  pivot_longer(-gene, names_to = "sample", values_to = "expression") %>%
+  filter(!is.na(expression)) %>%
+  mutate(expression = log2(expression + 1),
+         organ = sub("^[^,]*, ([^,]*),.*$", "\\1", sample))   # "adult, root, not applicable" -> "root"
+
+unique(long$organ)   # check which organs you have
+
+# 4. One value per gene per organ (averages e.g. rosette leaf 1..12)
+gene_organ <- long %>%
+  group_by(gene, organ) %>%
+  dplyr::summarise(expression = mean(expression), .groups = "drop") %>%
+  inner_join(genes, by = "gene")
+
+# 5. Mean per 500 kb window
+windows <- gene_organ %>%
+  mutate(window = floor(start / 5e5) * 5e5) %>%
+  group_by(chr, window, region, organ) %>%
+  dplyr::summarise(expression = mean(expression), .groups = "drop")
+```
+
+
+```{r}
+# 1-1 orthologs (thaliana IDs)
+pannagram_1_1_genes <- read.table("/groups/nordborg/projects/genome_organization/manuscript/04_output/orthologous_genes/pannagram_simsearch/lyata_mn47_v2_thaliana_tair10_only_unique_thal_lyr.csv", header = TRUE)
+one_to_one <- unique(pannagram_1_1_genes$thaliana_id)
+
+# Keep only 1-1 genes
+#gene_organ_1to1 <- gene_organ %>% filter(gene %in% one_to_one)
+gene_organ_non1to1 <- gene_organ %>% filter(!gene %in% one_to_one)
+
+length(unique(gene_organ$gene))        # genes before
+length(unique(gene_organ_1to1$gene))   # genes after
+
+# 5. Mean per 500 kb window (1-1 genes only)
+windows <- gene_organ_non1to1 %>%
+  mutate(window = floor(start / 5e5) * 5e5) %>%
+  group_by(chr, window, region, organ) %>%
+  dplyr::summarise(expression = mean(expression),
+                   n_genes    = n(),            # genes per window
+                   .groups = "drop")
+
+windows_all <- gene_organ_non1to1 %>%
+  group_by(gene, chr, start) %>%
+  dplyr::summarise(expression = mean(expression), .groups = "drop") %>%
+  mutate(window = floor(start / 5e5) * 5e5) %>%
+  group_by(chr, window) %>%
+  dplyr::summarise(expression = mean(expression), n_genes = n(), .groups = "drop")
+```
+
+
+```{r}
+keep <- c("root", "rosette leaf", "flower", "seed")   # pick from unique(long$organ)
+
+ggplot(filter(windows, organ %in% keep),
+       aes(region, expression, fill = region)) +
+  geom_violin(alpha = 0.4) +
+  geom_boxplot(width = 0.2, outlier.shape = NA) +
+  scale_fill_manual(values = c(Arm = "#e08214", Pericentromere = "#8073ac")) +
+  labs(x = NULL, y = "Mean log2(TPM + 1), 500 kb windows") +
+  theme_bw(base_size = 16) + theme(legend.position = "none")
+```
+
+```{r}
+ggplot(filter(windows, organ %in% keep), aes(window / 1e6, expression)) +
+  geom_rect(data = peri, inherit.aes = FALSE,
+            aes(xmin = p_start / 1e6, xmax = p_end / 1e6, ymin = -Inf, ymax = Inf),
+            fill = "#8073ac", alpha = 0.15) +
+  geom_line() +
+  facet_grid(organ ~ chr, scales = "free_x", space = "free_x") +
+  labs(x = "Position (Mb)", y = "Mean log2(TPM + 1)") +
+  theme_bw(base_size = 12)
+```
+```{r}
+windows_all <- gene_organ %>%
+  group_by(gene, chr, start) %>%
+  dplyr::summarise(expression = mean(expression), .groups = "drop") %>%   # mean across all organs
+  mutate(window = floor(start / 5e5) * 5e5) %>%
+  group_by(chr, window) %>%
+  dplyr::summarise(expression = mean(expression), .groups = "drop")
+
+exp <- ggplot(windows_all, aes(window / 1e6, expression)) +
+  geom_rect(data = peri, inherit.aes = FALSE,
+            aes(xmin = p_start / 1e6, xmax = p_end / 1e6, ymin = -Inf, ymax = Inf),
+            fill = "#8073ac", alpha = 0.15) +
+  geom_line() +
+  facet_grid(~ chr, scales = "free_x", space = "free_x") +
+  labs(x = "Position (Mb)", y = "Mean log2(TPM + 1), all tissues") +
+  theme_bw(base_size = 12)
+exp
+```
+
+```{r}
+ggsave("/groups/nordborg/projects/genome_organization/manuscript/04_output/figures/expression_many_tissues_not1to1_genes.png",
+       plot = exp, width = 300, height = 100, units = "mm", dpi = 600,
+       device = png, type = "cairo", bg = "white")
+```
+## TRAVA database
+```{r}
+trava <- fread("/groups/nordborg/projects/genome_organization/manuscript/01_data/expression_thaliana/travadb_Ath_median_norm_avg.tsv")
+trava[, chr := paste0("Chr", chr)]
+```
+
+```{r}
+
+
+samples <- names(trava)[7:ncol(trava)]
+
+# 2. Correct for gene length -> TPM-like (per sample, sums to 1e6)
+len_kb <- (trava$end - trava$start + 1) / 1000
+trava[, (samples) := lapply(.SD, function(x) { r <- x / len_kb; r / sum(r) * 1e6 }),
+      .SDcols = samples]
+
+genes_trava <- trava %>%
+  dplyr::select(gene = gene_id, chr, start, end) %>%
+  inner_join(peri, by = "chr") %>%
+  mutate(region = ifelse(start <= p_end & end >= p_start, "Pericentromere", "Arm"))
+
+# 3. Long format, log2(x + 1), sample code -> organ
+long_trava <- trava %>%
+  dplyr::select(gene = gene_id, all_of(samples)) %>%
+  pivot_longer(-gene, names_to = "sample", values_to = "expression") %>%
+  mutate(expression = log2(expression + 1),
+         organ = case_when(
+           grepl("^M[0-9]", sample)                 ~ "meristem",
+           grepl("^F|^STI|^OV", sample)             ~ "flower",
+           grepl("^L\\.", sample)                   ~ "leaf",
+           grepl("^SD", sample)                     ~ "seed",
+           grepl("^SL|^POD", sample)                ~ "silique",
+           grepl("^R", sample)                      ~ "root",
+           grepl("^S\\.", sample)                   ~ "seedling",
+           grepl("^IN|^AX|^PED", sample)            ~ "stem",
+           TRUE ~ "other"))
+
+table(long_trava$organ) / nrow(trava)        # samples per organ; "other" should be 0
+
+# 4. One value per gene per organ
+gene_organ_trava <- long_trava %>%
+  group_by(gene, organ) %>%
+  dplyr::summarise(expression = mean(expression), .groups = "drop") %>%
+  inner_join(genes_trava, by = "gene")
+
+# 5. Same 1-1 filter as before (swap ! to keep 1-1)
+gene_organ_trava_non1to1 <- gene_organ_trava %>% filter(!gene %in% one_to_one)
+
+# 6. 500 kb windows, per organ
+windows_trava <- gene_organ_trava_non1to1 %>%
+  mutate(window = floor(start / 5e5) * 5e5) %>%
+  group_by(chr, window, region, organ) %>%
+  dplyr::summarise(expression = mean(expression), n_genes = n(), .groups = "drop")
+
+# 7. 500 kb windows, averaged across all organs
+windows_all_trava <- gene_organ_trava_non1to1 %>%
+  group_by(gene, chr, start) %>%
+  dplyr::summarise(expression = mean(expression), .groups = "drop") %>%
+  mutate(window = floor(start / 5e5) * 5e5) %>%
+  group_by(chr, window) %>%
+  dplyr::summarise(expression = mean(expression), n_genes = n(), .groups = "drop")
+```
+
+```{r}
+
+exp2 <- ggplot(windows_all_trava, aes(window / 1e6, expression)) +
+  geom_rect(data = peri, inherit.aes = FALSE,
+            aes(xmin = p_start / 1e6, xmax = p_end / 1e6, ymin = -Inf, ymax = Inf),
+            fill = "#8073ac", alpha = 0.15) +
+  geom_line() +
+  facet_grid(~ chr, scales = "free_x", space = "free_x") +
+  labs(x = "Position (Mb)", y = "Mean log2(TPM + 1), all tissues") +
+  theme_bw(base_size = 12)
+exp2
+```
+
+
+
 
 
 

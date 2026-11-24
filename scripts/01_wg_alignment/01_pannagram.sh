@@ -30,3 +30,7 @@ features -path_project ${DATA}/04_output/pannagram_31_lyr_27thal_tair10based -re
 pannagram -cores 10 -path_in ${DIR}/01_data/31_lyrata_genomes/genomes_8scaff/fasta -path_out ${DIR}/04_output/pannagram_lyr_31g_mn47 -ref "MN47v2" -nchr 8 -nchr_ref 8 &&
 # get features
 features -path_project ${DIR}/04_output/pannagram_lyr_31g_mn47 -ref 'MN47v2' -blocks -seq -snp -cores 1
+
+
+## Pannagram TAIR10 vs MN47 
+pannagram -cores 10 -path_in ${DIR}/04_output/thaliana_lyrata_alignment_tair10_mn47  -path_out ${DIR}/04_output/thaliana_lyrata_alignment_tair10_mn47 -ref "MN47v2" -nchr 8 -nchr_ref 8

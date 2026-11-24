@@ -18,8 +18,10 @@ DATA="${BASE}/manuscript"
 
 # Diversity in thaliana (all genes and TEs)
 pixy --vcf ${DATA}/04_output/pannagram_27_genomes/features/converted_vcf/all_chr_tair10_27g_miss90_invarandsnps.vcf.gz --stats pi --sites_file ${DATA}/04_output/degenerate_sites/degenotate_thaliana/4_fold_sites_thaliana.txt  --populations ${DATA}/01_data/popcode/pop_file_thal.txt --output_folder ${DATA}/04_output/002_diversity_thaliana/ --output_prefix 4fol_sites_thal_27g_tair10_based --n_cores 60 --window_size 1 
-# Diversity in 1-1 orthologous genes 
-pixy --vcf ${DATA}/04_output/pannagram_27_genomes/features/converted_vcf/all_chr_tair10_27g_miss90_invarandsnps.vcf.gz --stats pi --sites_file ${DATA}/04_output/degenerate_sites/degenotate_thaliana/4_fold_sites_thaliana.txt --populations ${DATA}/01_data/popcode/pop_file_thal.txt --output_folder ${DATA}/04_output/002_diversity_thaliana/ --output_prefix 1to1_orth_genes_thal_27g_tair10_based --n_cores 60 --window_size 1
+# Diversity in 1-1 orthologous genes 4-fold sites
+pixy --vcf ${DATA}/04_output/pannagram_27_genomes/features/converted_vcf/all_chr_tair10_27g_miss90_invarandsnps.vcf.gz --stats pi --sites_file ${DATA}/04_output/degenerate_sites/degenotate_thaliana/four_sites.txt --populations ${DATA}/01_data/popcode/pop_file_thal.txt --output_folder ${DATA}/04_output/002_diversity_thaliana/ --output_prefix 1to1_orth_genes_thal_27g_tair10_based_4fold --n_cores 60 --window_size 1
+# Diversity in 1-1 orthologous genes 0-fold sites
+pixy --vcf ${DATA}/04_output/pannagram_27_genomes/features/converted_vcf/all_chr_tair10_27g_miss90_invarandsnps.vcf.gz --stats pi --sites_file ${DATA}/04_output/degenerate_sites/degenotate_thaliana/zero_sites.txt --populations ${DATA}/01_data/popcode/pop_file_thal.txt --output_folder ${DATA}/04_output/002_diversity_thaliana/ --output_prefix 1to1_orth_genes_thal_27g_tair10_based_0fold --n_cores 60 --window_size 1
 # Diversity in thaliana genes (all genes)
 pixy --vcf ${DATA}/04_output/pannagram_27_genomes/features/converted_vcf/all_chr_tair10_27g_miss90_invarandsnps.vcf.gz --stats pi --sites_file ${DATA}/01_data/tair10/genes.bed --populations ${DATA}/01_data/popcode/pop_file_thal.txt --output_folder ${DATA}/04_output/002_diversity_thaliana/ --output_prefix genes_thal_27g_tair10_based --n_cores 60 --window_size 1
 # Diversity in thaliana everywhere (gene+intergenic regions)

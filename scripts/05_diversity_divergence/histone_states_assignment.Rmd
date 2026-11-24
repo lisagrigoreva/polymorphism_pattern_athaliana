@@ -46,8 +46,8 @@ chromatin_states <- chromatin_states %>%
 ```
 # Define a sliding window
 ```{r}
-window_size <- 50000
-step_size   <- window_size
+window_size <- 500000
+step_size   <- 250000
 
 calc_window_stats <- function(df, window_size, step_size) {
   results <- list()
@@ -86,63 +86,62 @@ window_results_dominant <- window_results %>%
 ```
 # Write df of the histone states
 ```{r}
-write.csv2(window_results_dominant,"/groups/nordborg/projects/genome_organization/manuscript/04_output/001_chromatin_states/chromatin_states_in_windows_50kb_not_sliding.csv", quote = F, row.names = F)
+write.csv2(window_results,
+           "/groups/nordborg/projects/genome_organization/manuscript/04_output/001_chromatin_states/chromatin_states_in_windows_500kb_not_sliding_all_info.csv",
+           quote = FALSE, row.names = FALSE)
 ```
 
 # Plot
 ```{r}
 library(ggplot2)
 
-# Extract color mapping
-color_map <- window_results %>%
-  distinct(merged_state, color) %>%
-  deframe()
-# Put 0 in the missing windows
-#window_results$pct[is.na(window_results$pct)] <- 0
-# Plot
-library(Cairo)
-output_path <- "/groups/nordborg/projects/genome_organization/manuscript/04_output/001_chromatin_states"
-# Open Cairo SVG device
-CairoPNG(
-  file   = file.path(output_path, "chromatin_states_plot.png"),
-  width  = 5500,   
-  height = 3500,   
-  dpi    = 600,
-  pointsize = 9
-)
 
 
 centromeres <- read.table('/groups/nordborg/projects/genome_organization/manuscript/01_data/tair10/centr_boundaries_naish_2021_science.txt',header=T)
 
-#Add NA to the centromere boundaries
-#window_results <- window_results %>%
-#  dplyr::mutate(chrom = as.character(chrom)) %>%
-#  dplyr::left_join(centromeres %>% mutate(chrom = as.character(chrom)), by = "chrom") %>%
-#  dplyr::mutate(
-#    bp  = ifelse(window_start >= start & window_start <= stop, NA, bp),
-#    pct = ifelse(window_start >= start & window_start <= stop, NA, pct)
-#  ) %>%
-#  dplyr::select(-start, -stop)  # optionally drop centromere boundary columns
 
 # Your plot
-ggplot(window_results, aes(x = window_start / 1e6, y = pct, fill = merged_state)) +
-  geom_bar(stat = "identity", position = "stack", width = 0.15, color = "white", linewidth = 0.1) +
-  scale_fill_manual(values = color_map) +
-  facet_wrap(~ chrom, ncol = 1, scales = "free") +
-  labs(
-    x    = "Genomic position (Mbp)",
-    y    = "% of window",
-    fill = "Chromatin state"
-  ) +
-  theme_minimal(base_size = 12) +
-  theme(
-    legend.position = "right"
-  ) +
-  scale_x_continuous(labels = scales::comma, expand = c(0, 0)) +
-  scale_y_continuous(expand = c(0, 0))
+state_colors <- c(CH = "darkred", FH = "#5C5470", I = "darkgrey", E = "darkgreen")
 
+p <- ggplot(window_results, aes(x = window_start / 1e6, y = pct, fill = merged_state)) +
+  geom_col(width = step_size / 1e6, color = "white", linewidth = 0.1) +
+  scale_fill_manual(values = state_colors) +
+  facet_wrap(~ chrom, ncol = 1, scales = "free_x") +
+  labs(x = "Genomic position (Mbp)", y = "% of window", fill = "Chromatin state") +
+  scale_x_continuous(expand = c(0, 0)) +
+  scale_y_continuous(expand = c(0, 0)) +
+  theme_minimal(base_size = 12)
+p
 # Close device
 dev.off()
 ```
+
+```{r}
+library(tidyr)
+
+state_colors <- c(CH = "darkred", FH = "#5C5470", I = "darkgrey", E = "darkgreen")
+
+lines_df <- window_results %>%
+  filter(!is.na(merged_state)) %>%
+  complete(nesting(chrom, window_start, window_end), merged_state,
+           fill = list(pct = 0)) %>%                       # absent state = 0%
+  mutate(mid = (window_start + window_end) / 2 / 1e6)      # plot at window centre
+
+p <- ggplot(lines_df, aes(x = mid, y = pct, colour = merged_state)) +
+  geom_line(linewidth = 0.7) +
+  scale_colour_manual(values = state_colors) +
+  facet_wrap(~ chrom, scales = "free_x", ncol=5) +
+  labs(x = "Genomic position (Mbp)", y = "% of window", colour = "Chromatin state") +
+  scale_x_continuous(expand = c(0, 0)) +
+  theme_minimal(base_size = 12)
+p
+
+ggsave("/groups/nordborg/projects/genome_organization/manuscript/04_output/figures/histone_states_500mb.png",
+       plot = p, width = 300, height = 100, units = "mm", dpi = 600,
+       device = png, type = "cairo", bg = "white")
+```
+
+
+
 
 

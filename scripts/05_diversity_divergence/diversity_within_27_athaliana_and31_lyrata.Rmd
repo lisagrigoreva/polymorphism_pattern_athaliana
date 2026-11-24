@@ -14,7 +14,6 @@ library(gridExtra, quietly = T)
 library(ggpubr, quietly = T)
 library(cowplot, quietly = T)
 library(patchwork, quietly = T)
-library(Cairo, quietly = T)
 library(tidyr, quietly = T)
 library(broom, quietly = T)
 library(tools, quietly = T)
@@ -23,7 +22,7 @@ library(tools, quietly = T)
 ```{r}
 # Read data 
 # pi 4 fold in 1-1 orthologous genes 
-pi_4fold_thal <- fread("/groups/nordborg/projects/genome_organization/manuscript/04_output/002_diversity_thaliana/4fol_sites_thal_27g_tair10_based_1to1_genes_pi.txt", header=TRUE, sep='\t') %>% na.omit() %>% distinct()
+pi_4fold_thal <- fread("/groups/nordborg/projects/genome_organization/manuscript/04_output/002_diversity_thaliana/1to1_orth_genes_thal_27g_tair10_based_4fold_pi.txt", header=TRUE, sep='\t') %>% na.omit() %>% distinct()
 ```
 
 ````{r}
@@ -65,7 +64,9 @@ average_pi <- function(data) {
 ```{r}
 pi_4fold_thal <- pi_4fold_thal %>% calc_window() %>% average_pi()
 
-write.csv2(pi_4fold_thal, "/groups/nordborg/projects/genome_organization/manuscript/04_output/002_diversity_thaliana/4fol_sites_thal_27g_tair10_based_1to1_genes_pi_500mbp_250_sliding_windows.txt", quote = F, row.names = F)
+write.table(pi_4fold_thal,
+            "/groups/nordborg/projects/genome_organization/manuscript/04_output/002_diversity_thaliana/4fol_sites_thal_27g_tair10_based_1to1_genes_pi_500mbp_250_sliding_windows.txt",
+            sep = "\t", quote = FALSE, row.names = FALSE)
 ```
 ## Visualize with dark near centromeres 
 ```{r}
