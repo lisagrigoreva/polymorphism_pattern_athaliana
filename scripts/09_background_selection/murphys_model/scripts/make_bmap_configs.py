@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""Set up B-map computation and array building for a new target annotation.
+
+Copies the 45 selfing-corrected calc_bkgd configs (5 chromosomes x 9 classes),
+changing only the selected sites (CONS_TABLE), the output folder and the output
+token; recombination scaling, u, t and all other settings stay identical, so
+annotations differ in nothing but their targets.
+
+Writes, under --root (the cluster athaliana folder):
+  cfg_bkgd_grid9_self99_<name>/chrN.t<t>.cfg     45 configs
+  precalc_bmaps_grid9_self99_<name>/             output folder for the maps
+  run_calc_bkgd_<name>.sbatch                    Slurm array job (45 tasks)
+and, in this package:
+  config/analysis_<name>.json   inputs for `python3 -m bgs prepare` (same neutral
+                                masks, counts, mutation map and seed as the
+                                baseline; only the B-map paths change)
+
+Usage (from the project directory):
+  python3 scripts/make_bmap_configs.py --name cds_no4d --targets-dir targets/cds_no4d
+  sbatch $ROOT/run_calc_bkgd_cds_no4d.sbatch        # computes the 45 maps
+"""
+
+import argparse
+import json
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_ROOT = Path("/groups/nordborg/projects/selfing/bckg_sel/HumanLinkedSelectionMaps/athaliana")
+GRID = [1e-5, 10 ** -4.5, 1e-4, 10 ** -3.5, 1e-3, 10 ** -2.5, 1e-2, 10 ** -1.5, 1e-1]
+CHROMS = ["chr1", "chr2", "chr3", "chr4", "chr5"]
+
+
+def read_cfg(path):
+    keys, lines = {}, path.read_text().splitlines()
+    for line in lines:
+        if "=" in line and not line.lstrip().startswith("#"):
+            k, v = line.split("=", 1)
+            keys[k.strip()] = v.strip()
+    return keys, lines
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--name", required=True, help="annotation name, letters/digits/underscore")
+    ap.add_argument("--targets-dir", type=Path, required=True, help="folder with chrN.<name>.merged.bed")
+    ap.add_argument("--root", type=Path, default=DEFAULT_ROOT)
+    ap.add_argument("--template-dir", type=Path, help="default: <root>/cfg_bkgd_grid9_self99")
+    ap.add_argument("--analysis-template", type=Path, default=ROOT / "config/analysis.json")
+    ap.add_argument("--time", default="08:00:00")
+    ap.add_argument("--mem", default="4G")
+    a = ap.parse_args()
+    if not re.fullmatch(r"[A-Za-z0-9_]+", a.name):
+        raise SystemExit("--name may contain only letters, digits and underscores.")
+    tdir = a.template_dir or a.root / "cfg_bkgd_grid9_self99"
+    templates = sorted(tdir.glob("*.cfg"))
+    if len(templates) != 45:
+        raise SystemExit(f"Expected 45 template configs in {tdir}, found {len(templates)}.")
+    targets = {}
+    for c in CHROMS:
+        bed = (a.targets_dir / f"{c}.{a.name}.merged.bed").resolve()
+        if not bed.is_file() or bed.stat().st_size == 0:
+            raise SystemExit(f"Missing or empty target file: {bed}")
+        targets[c] = bed
+
+    cfg_dir = a.root / f"cfg_bkgd_grid9_self99_{a.name}"
+    out_dir = a.root / f"precalc_bmaps_grid9_self99_{a.name}"
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    maps = {c: [None] * 9 for c in CHROMS}
+    exe = None
+    for t in templates:
+        keys, lines = read_cfg(t)
+        for k in ("CHROMOSOME_NAME", "CONS_TABLE", "OUTPUT_DIR", "OUTPUT_TOKEN", "PARAM_T", "RECOMB_RATE_SCALE"):
+            if k not in keys:
+                raise SystemExit(f"{t}: missing {k}")
+        c = keys["CHROMOSOME_NAME"]
+        g = min(range(9), key=lambda i: abs(GRID[i] - float(keys["PARAM_T"])))
+        if abs(GRID[g] - float(keys["PARAM_T"])) > 1e-3 * GRID[g] or c not in maps:
+            raise SystemExit(f"{t}: unexpected chromosome or PARAM_T")
+        old_token = keys["OUTPUT_TOKEN"]
+        prefix, rest = old_token.split(".", 1)  # e.g. athaliana_10kb_self99 . chr1.t0.00100000
+        token = f"{prefix}_{a.name}.{rest}"
+        new = {"CONS_TABLE": str(targets[c]), "OUTPUT_DIR": str(out_dir) + "/", "OUTPUT_TOKEN": token}
+        out_lines = []
+        for line in lines:
+            k = line.split("=", 1)[0].strip() if "=" in line else None
+            out_lines.append(f"{k}={new[k]}" if k in new else line)
+        (cfg_dir / t.name).write_text("\n".join(out_lines) + "\n")
+        if maps[c][g] is not None:
+            raise SystemExit(f"Duplicate template for {c}, t={GRID[g]}")
+        maps[c][g] = str(out_dir / f"{token}.bkgd")
+        exe = keys.get("CALC_BKGD_EXECUTABLE", exe)
+    exe = exe or str(a.root.parent / "debug_bkgd/src/calc_bkgd")
+
+    log_dir = a.root / f"logs_bgs_{a.name}"
+    sb = a.root / f"run_calc_bkgd_{a.name}.sbatch"
+    sb.write_text(f"""#!/bin/bash
+#SBATCH --job-name=bmap_{a.name}
+#SBATCH --array=0-44
+#SBATCH --cpus-per-task=1
+#SBATCH --mem={a.mem}
+#SBATCH --time={a.time}
+#SBATCH --output={log_dir}/%A_%a.out
+#SBATCH --error={log_dir}/%A_%a.err
+# Generated by scripts/make_bmap_configs.py: 45 B maps for annotation '{a.name}'.
+set -euo pipefail
+mkdir -p {log_dir}
+mapfile -t CONFIGS < <(find {cfg_dir} -maxdepth 1 -type f -name '*.cfg' | sort)
+[ "${{#CONFIGS[@]}}" -eq 45 ] || {{ echo "expected 45 configs, found ${{#CONFIGS[@]}}"; exit 1; }}
+CFG="${{CONFIGS[$SLURM_ARRAY_TASK_ID]}}"
+TOKEN=$(awk -F= '$1=="OUTPUT_TOKEN" {{print $2}}' "$CFG")
+echo "CFG: $CFG  TOKEN: $TOKEN"
+{exe} "$CFG" "$TOKEN"
+echo DONE
+""")
+
+    cfg = json.loads(a.analysis_template.read_text())
+    for c in CHROMS:
+        if c not in cfg["chromosomes"]:
+            raise SystemExit(f"{a.analysis_template} has no entry for {c}")
+        cfg["chromosomes"][c]["b_maps"] = maps[c]
+    cfg["target_annotation"] = {"name": a.name, "targets": {c: str(p) for c, p in targets.items()}}
+    out_json = ROOT / "config" / f"analysis_{a.name}.json"
+    out_json.write_text(json.dumps(cfg, indent=2) + "\n")
+    print(f"configs:  {cfg_dir} (45)")
+    print(f"maps to:  {out_dir}")
+    print(f"run:      sbatch {sb}")
+    print(f"prepare:  {out_json}")
+
+
+if __name__ == "__main__":
+    main()

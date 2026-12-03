@@ -6,147 +6,144 @@ date: "2026-11-19"
 
 ```{r setup, include=FALSE}
 library(data.table)
+library(dplyr)
+library(ggplot2)
 ```
 
 ```{r}
-#pi 4 fold
-pi_4fold_thal <- fread("/groups/nordborg/projects/genome_organization/manuscript/04_output/002_diversity_thaliana/1to1_orth_genes_thal_27g_tair10_based_4fold_pi.txt", header=TRUE, sep='\t') %>% na.omit() %>% distinct()
-# pi 0 fold
-pi_0fold_thal <- fread("/groups/nordborg/projects/genome_organization/manuscript/04_output/002_diversity_thaliana/1to1_orth_genes_thal_27g_tair10_based_0fold_pi.txt", header=TRUE, sep='\t') %>% na.omit() %>% distinct()
+# Read diversity in 4- and 0-fold degenerate sites 
+pi_4fold_thal <- fread("/groups/nordborg/projects/genome_organization/manuscript/04_output/diversity_thaliana/1to1_orth_genes_thal_27g_tair10_based_4fold_pi.txt", header=TRUE, sep='\t') %>% na.omit() %>% distinct()
+pi_0fold_thal <- fread("/groups/nordborg/projects/genome_organization/manuscript/04_output/diversity_thaliana/1to1_orth_genes_thal_27g_tair10_based_0fold_pi.txt", header=TRUE, sep='\t') %>% na.omit() %>% distinct()
 ```
 
 ```{r}
+# Pericentromeres and centromeres defenition 
 peri_centromeres <- data.frame(
   chromosome   = c("Chr1", "Chr2", "Chr3", "Chr4", "Chr5"),
   start = c(8500000, 0, 9250000, 1000000, 8500000),
   end   = c(24500000, 10500000, 17250000, 11000000, 18000000)
 )
-
 centromeres <- read.csv2('/groups/nordborg/projects/genome_organization/manuscript/01_data/tair10/centr_boundaries_wlodzimierz2023.txt',header=T, sep="\t")
 centromeres$start <- as.numeric(centromeres$start)
 centromeres$stop <-as.numeric(centromeres$stop)
 centromeres <- centromeres %>% mutate(chromosome = paste0("Chr", chrom))
-```
-
-
-```{r}
-library(dplyr)
-library(ggplot2)
-
 # centromere midpoints (TAIR10 centromere cores)
 centromeres <- data.frame(
   chromosome = c("Chr1", "Chr2", "Chr3", "Chr4", "Chr5"),
   cen_mid    = c((14841148 + 17216861) / 2, (3607929 + 3796110) / 2,
                  (13596352 + 15826119) / 2, (3956520 + 4158290) / 2,
                  (12402001 + 15178500) / 2))
-
 ```
-
+## Calculate pn/ps
 ```{r}
-# 1. pN and pS in 1-Mb windows
+wsize <- 100000 
 
+pN <- pi_0fold_thal %>%
+  mutate(window = floor(window_pos_1 / wsize)) %>%
+  group_by(chromosome, window) %>%
+  dplyr::summarise(N_diffs = sum(count_diffs), N_comps = sum(count_comparisons), .groups = "drop")
 
-# 1. pN and pS in 500-kb windows
-zero <- pi_0fold_thal %>% mutate(window = floor(window_pos_1 / 100000))
-four <- pi_4fold_thal %>% mutate(window = floor(window_pos_1 / 100000))
-
-pN <- zero %>% group_by(chromosome, window) %>%
-  dplyr::summarise(pN = sum(count_diffs) / sum(count_comparisons), .groups = "drop")
-pS <- four %>% group_by(chromosome, window) %>%
-  dplyr::summarise(pS = sum(count_diffs) / sum(count_comparisons),
+pS <- pi_4fold_thal %>%
+  mutate(window = floor(window_pos_1 / wsize)) %>%
+  group_by(chromosome, window) %>%
+  dplyr::summarise(S_diffs = sum(count_diffs), S_comps = sum(count_comparisons),
                    n_sites = n(), .groups = "drop")
 
-# 2. pN/pS and distance to the centromere
-win <- left_join(pN, pS, by = c("chromosome", "window")) %>%
-  filter(n_sites >= 300) %>%
-  left_join(centromeres, by = "chromosome") %>%
-  mutate(pNpS = pN / pS,
-         dist_to_centromere = abs((window + 0.5) * 5e5 - cen_mid) / 1e6)
+pnps_win <- inner_join(pN, pS, by = c("chromosome", "window")) %>%
+  mutate(mid  = (window + 0.5) * wsize,
+         pN   = N_diffs / N_comps,
+         pS   = S_diffs / S_comps,
+         pNpS = pN / pS) %>%
+  filter(n_sites >= 100, pS > 0) %>% # Filter ! based on number of sites
+  left_join(peri_centromeres, by = "chromosome") %>%
+  mutate(region = ifelse(mid >= start & mid <= end, "pericentromere", "arm")) %>%
+  dplyr::select(-start, -end)
 
-# 3. Test
-cor.test(win$dist_to_centromere, win$pNpS, method = "spearman")
+table(pnps_win$region)
 
-# 4. Plot: all windows together, no chromosome colours
-ggplot(win, aes(x = dist_to_centromere, y = pNpS)) +
-  geom_point(size = 2, alpha = 0.6) +
-  geom_smooth(method = "loess", colour = "black") +
-  labs(x = "Distance to centromere (Mb)", y = "pN/pS") +
-  theme_bw(base_size = 16)
+# summarize pericentromeres and arms 
+pnps_region <- pnps_win %>%
+  group_by(region) %>%
+  dplyr::summarise(pN = sum(N_diffs) / sum(N_comps),
+                   pS = sum(S_diffs) / sum(S_comps),
+                   pNpS = pN / pS)
+pnps_region
+
+wilcox.test(pNpS ~ region, data = pnps_win)
+
+p_pnps <- ggplot(pnps_win, aes(region, pNpS, fill = region)) +
+  geom_boxplot(outlier.shape = NA, alpha = 0.5) +
+  geom_jitter(width = 0.15, size = 1, alpha = 0.3) +
+  scale_fill_manual(values = c(arm = "#131B2B", pericentromere = "#FF671A")) +
+  coord_cartesian(ylim = c(0, quantile(pnps_win$pNpS, 0.98))) +
+  labs(x = NULL, y = "pN/pS") +
+  theme_bw(base_size = 25, base_family = "Helvetica") +
+  theme(legend.position = "none")
+
+save_figure(p_pnps,
+            "/groups/nordborg/projects/genome_organization/manuscript/04_output/figures/F3_S2_pnps",
+            width = 150, height = 150)
+
 ```
 
 
+###########################################################################
+#  Background selection in A. thaliana: estimating t from Nordborg 1197 #
+#  recombination corrected for selfing #
+###########################################################################
+
 ```{r}
-#################################################################
-#  Background selection in A. thaliana: estimating t
-#  classic formula (Hudson & Kaplan 1995; Nordborg et al. 1996),
-#  recombination corrected for selfing
-#################################################################
-library(dplyr)
-library(ggplot2)
-library(data.table)
-
-out_dir <- "/groups/nordborg/projects/genome_organization/manuscript/04_output/figures/"
-
-
-#### 1. Settings ####
-win      <- 30000                      # window size (bp)
-F_inb    <- 0.99 / (2 - 0.99)          # inbreeding coefficient for selfing rate 0.99
-t_values <- 10^seq(-6, 0, by = 0.1)    # selection coefficients to test
-rec_min  <- 0.05                       # recombination floor (cM/Mb) for crossover-free windows
-
-
-#### 2. Load data ####
-# diversity per site from pixy: 4-fold (neutral) and 0-fold (selected) sites in 1:1 genes
-pi_4fold <- fread("/groups/nordborg/projects/genome_organization/manuscript/04_output/002_diversity_thaliana/1to1_orth_genes_thal_27g_tair10_based_4fold_pi.txt") %>% na.omit() %>% distinct()
-pi_0fold <- fread("/groups/nordborg/projects/genome_organization/manuscript/04_output/002_diversity_thaliana/1to1_orth_genes_thal_27g_tair10_based_0fold_pi.txt") %>% na.omit() %>% distinct()
-
-# recombination map (cM per Mb in 1-Mb windows)
+# Diversity 
+pi_4fold <- fread("/groups/nordborg/projects/genome_organization/manuscript/04_output/diversity_thaliana/1to1_orth_genes_thal_27g_tair10_based_4fold_pi.txt") %>% na.omit() %>% distinct()
+pi_0fold <- fread("/groups/nordborg/projects/genome_organization/manuscript/04_output/diversity_thaliana/1to1_orth_genes_thal_27g_tair10_based_0fold_pi.txt") %>% na.omit() %>% distinct()
+# Recombination from Lian 2022 (cM per Mb in 1-Mb windows)
 rec_maps <- read.table("/groups/nordborg/projects/genome_organization/manuscript/01_data/crossover_data_mercier/female_male1mb_non_overlapping_crossovers.csv", header = TRUE)
-
-# centromere cores
-centromeres <- read.csv2("/groups/nordborg/projects/genome_organization/manuscript/01_data/tair10/centr_boundaries_wlodzimierz2023.txt", header = TRUE, sep = "\t")
-centromeres$start      <- as.numeric(centromeres$start)
-centromeres$stop       <- as.numeric(centromeres$stop)
-centromeres$chromosome <- paste0("Chr", centromeres$chrom)
-
-# pericentromeres
-peri_centromeres <- data.frame(
-  chromosome = c("Chr1", "Chr2", "Chr3", "Chr4", "Chr5"),
-  start      = c(8500000, 0, 9250000, 1000000, 8500000),
-  end        = c(24500000, 10500000, 17250000, 11000000, 18000000))
-
-
-#### 3. Recombination map -> cumulative cM ####
+# Get cumulative cM 
+rec_min  <- 0.01
 rec_maps$avg_co[rec_maps$avg_co == 0] <- rec_min
-rec_maps <- rec_maps %>%
+rec_maps <- rec_maps %>% # Floor of recombination rates
   group_by(Chr) %>%
   mutate(cM_end = cumsum(avg_co * (end - start + 1) / 1e6)) %>%
   ungroup()
+```
 
-
-#### 4. One row per window: diversity, selected sites, position, region ####
+```{r}
+####################
+#### Settings ####
+####################
+win      <- 100000                     # window size (bp)
+half <- 2e6
+F_inb    <- 0.99 / (2 - 0.99)          # inbreeding coefficient, selfing rate 0.99
+t_values <- 10^seq(-6, 0, by = 0.1)    # selection coefficients to test
+```
+## Run the model 
+```{r}
+# One row per window 
 neutral <- pi_4fold %>%
-  mutate(window = floor(window_pos_1 / win)) %>%
-  group_by(chromosome, window) %>%
+  dplyr::mutate(window = floor(window_pos_1 / win)) %>%
+  dplyr::group_by(chromosome, window) %>%
   dplyr::summarise(diffs = sum(count_diffs), comps = sum(count_comparisons), .groups = "drop")
 
 selected <- pi_0fold %>%
-  mutate(window = floor(window_pos_1 / win)) %>%
+  dplyr::mutate(window = floor(window_pos_1 / win)) %>%
   dplyr::count(chromosome, window, name = "n_sel")
 
-all_windows <- data.frame()
-for (chr in unique(rec_maps$Chr)) {
-  last_window <- floor(max(rec_maps$end[rec_maps$Chr == chr]) / win)
-  all_windows <- rbind(all_windows, data.frame(chromosome = chr, window = 0:last_window))
-}
-all_windows <- all_windows %>%
+all_windows <- do.call(rbind, lapply(unique(rec_maps$Chr), function(chr)
+  data.frame(chromosome = chr, window = 0:floor(max(rec_maps$end[rec_maps$Chr == chr]) / win)))) %>%
   dplyr::left_join(selected, by = c("chromosome", "window")) %>%
   dplyr::left_join(neutral,  by = c("chromosome", "window")) %>%
+  dplyr::left_join(centromeres[, c("chromosome", "start", "stop")], by = "chromosome") %>%
   dplyr::mutate(n_sel  = dplyr::coalesce(n_sel, 0L),
                 mid    = (window + 0.5) * win,
-                pi_obs = diffs / comps)
+                pi_obs = diffs / comps,
+                core   = mid >= start & mid <= stop,
+                side   = ifelse(mid < start, "left", "right")) %>%
+  dplyr::select(-start, -stop) %>%
+  dplyr::left_join(peri_centromeres, by = "chromosome") %>%
+  dplyr::mutate(region = ifelse(mid >= start & mid <= end, "pericentromere", "arm")) %>%
+  dplyr::select(-start, -end)
 
-# genetic position in Morgans, corrected for selfing
+# genetic position (Morgans), corrected for selfing
 all_windows$M <- NA
 for (chr in unique(all_windows$chromosome)) {
   r    <- rec_maps[rec_maps$Chr == chr, ]
@@ -154,167 +151,293 @@ for (chr in unique(all_windows$chromosome)) {
   all_windows$M[rows] <- approx(c(0, r$end), c(0, r$cM_end), xout = all_windows$mid[rows], rule = 2)$y / 100 * (1 - F_inb)
 }
 
-# centromere core and arm / pericentromere
-all_windows <- all_windows %>%
-  left_join(centromeres[, c("chromosome", "start", "stop")], by = "chromosome") %>%
-  mutate(core = mid >= start & mid <= stop,
-         side = ifelse(mid < start, "left", "right")) %>%
-  dplyr::select(-start, -stop) %>%
-  left_join(peri_centromeres, by = "chromosome") %>%
-  mutate(region = ifelse(mid >= start & mid <= end, "pericentromere", "arm")) %>%
-  dplyr::select(-start, -end)
-
 # windows used for fitting: with data, outside centromere cores
 use <- !is.na(all_windows$comps) & all_windows$comps > 0 & !all_windows$core
 table(all_windows$region[use])
 
 
-#### 5. Classic formula: S = sum_j n_sel_j * t / (t + r_ij * (1 - t))^2,   B = exp(-u * S) ####
-S <- matrix(NA, nrow = nrow(all_windows), ncol = length(t_values))
+# Effect of selected sites on each window: S = sum_j n_sel_j * t / (t + r_ij (1 - t))^2 
+S <- matrix(NA, nrow(all_windows), length(t_values))
 for (chr in unique(all_windows$chromosome)) {
   rows <- which(all_windows$chromosome == chr)
-  M    <- all_windows$M[rows]
-  dist <- abs(outer(M, M, "-"))              # genetic distance between all pairs of windows
-  diag(dist) <- median(diff(M)) / 3          # distance within a window
+  dist <- abs(outer(all_windows$M[rows], all_windows$M[rows], "-"))
+  diag(dist) <- median(diff(all_windows$M[rows])) / 3      # distance within a window
   for (k in seq_along(t_values)) {
     t <- t_values[k]
-    S[rows, k] <- (t / (t + dist * (1 - t))^2) %*% all_windows$n_sel[rows]
+    S[rows, k] <- (t / (t + dist)^2) %*% all_windows$n_sel[rows]
   }
 }
 
-
-#### 6. Model functions ####
-# predicted pi in all windows for t (column k) and u; pi0 fitted on 'rows'
+# Apply formula
 predict_pi <- function(u, k, rows) {
-  B   <- exp(-u * S[, k])
-  pi0 <- sum(all_windows$diffs[rows]) / sum(all_windows$comps[rows] * B[rows])
-  pi0 * B
+  B <- exp(-u * S[, k])
+  sum(all_windows$diffs[rows]) / sum(all_windows$comps[rows] * B[rows]) * B
 }
 
-# log-likelihood of the observed counts in 'rows'
+# log-likelihood of the observed counts
 loglik <- function(log_u, k, rows) {
   p <- pmin(pmax(predict_pi(exp(log_u), k, rows)[rows], 1e-12), 0.999999)
   d <- all_windows$diffs[rows]; n <- all_windows$comps[rows]
   sum(d * log(p) + (n - d) * log(1 - p))
 }
 
-# for every t: best u, log-likelihood, and correlation of observed vs predicted pi
-profile_t <- function(rows) {
-  res <- data.frame(t = t_values, u = NA, logL = NA, r = NA)
-  for (k in seq_along(t_values)) {
-    fit <- optimize(loglik, interval = log(c(1e-14, 1e-5)), k = k, rows = rows, maximum = TRUE)
-    res$u[k]    <- exp(fit$maximum)
-    res$logL[k] <- fit$objective
-    pred        <- predict_pi(res$u[k], k, rows)[rows]
-    res$r[k]    <- if (sd(pred) > 0) cor(all_windows$pi_obs[rows], pred) else 0
+# for every t: best u and log-likelihood
+profile_t_fast <- function(rows) {
+  idx <- which(rows)
+  Sr  <- S[idx, , drop = FALSE]                 # only the needed windows
+  d   <- all_windows$diffs[idx]
+  n   <- all_windows$comps[idx]
+  ll_k <- function(log_u, k) {
+    B   <- exp(-exp(log_u) * Sr[, k])
+    p   <- pmin(pmax(sum(d) / sum(n * B) * B, 1e-12), 0.999999)
+    sum(d * log(p) + (n - d) * log(1 - p))
   }
-  res$dlogL <- res$logL - max(res$logL)
-  res
+  fits <- lapply(seq_along(t_values), function(k)
+    optimize(ll_k, interval = log(c(1e-14, 1e-5)), k = k, maximum = TRUE, tol = 1e-3))
+  data.frame(t = t_values, u = exp(sapply(fits, `[[`, "maximum")), logL = sapply(fits, `[[`, "objective"))
 }
 
 
-#### 7. Fit: genome-wide, arms, pericentromeres ####
-rows_arm  <- use & all_windows$region == "arm"
-rows_peri <- use & all_windows$region == "pericentromere"
+# Genome-wide t 
+prof_all <- profile_t_fast(use)
+k_best   <- which.max(prof_all$logL)
+best     <- prof_all[k_best, ]
+best
 
-prof_all  <- profile_t(use);       prof_all$region  <- "genome"
-prof_arm  <- profile_t(rows_arm);  prof_arm$region  <- "arm"
-prof_peri <- profile_t(rows_peri); prof_peri$region <- "pericentromere"
-profiles  <- rbind(prof_all, prof_arm, prof_peri)
+all_windows$pi_pred <- predict_pi(best$u, k_best, use)
+r_gw <- cor(all_windows$pi_obs[use], all_windows$pi_pred[use])
 
-best_t <- profiles %>% group_by(region) %>% slice_max(logL, n = 1) %>% ungroup()
-best_t
-```
+# t per chromosome 
+fit_chr <- data.frame()
+all_windows$pi_pred_chr <- NA
 
-```{r}
+for (chr in unique(all_windows$chromosome)) {
+  rows_chr <- use & all_windows$chromosome == chr
+  prof     <- profile_t_fast(rows_chr)
+  k        <- which.max(prof$logL)
 
-#### 8. Plot: correlation of observed vs predicted pi for each t ####
-p_cor <- ggplot(filter(profiles, region != "genome"), aes(t, r, colour = region)) +
-  geom_hline(yintercept = 0, colour = "grey60") +
-  geom_line(linewidth = 1) + geom_point(size = 2) +
-  scale_colour_manual(values = c(arm = "steelblue", pericentromere = "firebrick")) +
-  scale_x_log10(breaks = 10^(-6:-1), labels = scales::label_math(10^.x, format = log10)) +
-  labs(x = "Selection coefficient t", y = "Correlation (observed vs predicted π)", colour = NULL) +
-  theme_bw(base_size = 16)
-p_cor
+  pred <- predict_pi(prof$u[k], k, rows_chr)           # pi0 fitted on this chromosome
+  all_windows$pi_pred_chr[rows_chr] <- pred[rows_chr]
 
-
-#### 9. Plot: observed vs predicted pi, each region with its own best t ####
-for (reg in c("arm", "pericentromere")) {
-  b    <- best_t[best_t$region == reg, ]
-  k    <- which(t_values == b$t)
-  rows <- use & all_windows$region == reg
-  all_windows$pi_pred[rows] <- predict_pi(b$u, k, rows)[rows]
+  fit_chr <- rbind(fit_chr, data.frame(
+    chromosome = chr,
+    t          = prof$t[k],
+    u          = prof$u[k],
+    n_windows  = sum(rows_chr),
+    r2         = cor(all_windows$pi_obs[rows_chr], pred[rows_chr])^2))
 }
+fit_chr
 
-col_obs  <- "#1b2f5c"
-col_pred <- "#5aa55a"
-
-p_pi <- ggplot(all_windows[use, ], aes(mid / 1e6)) +
-  geom_rect(data = peri_centromeres, inherit.aes = FALSE,
-            aes(xmin = start / 1e6, xmax = end / 1e6, ymin = -Inf, ymax = Inf), fill = "grey93") +
-  geom_rect(data = centromeres, inherit.aes = FALSE,
-            aes(xmin = start / 1e6, xmax = stop / 1e6, ymin = -Inf, ymax = Inf), fill = "grey80") +
-  geom_point(aes(y = pi_obs), colour = "grey60", alpha = 0.4, size = 0.8) +
-  geom_smooth(aes(y = pi_obs, group = side), colour = col_obs, method = "loess", span = 0.3,
-              se = FALSE, linewidth = 1.2) +
-  geom_line(aes(y = pi_pred, group = side), colour = col_pred, linewidth = 0.9) +
-  facet_wrap(~ chromosome, scales = "free_x", nrow = 1) +
-  coord_cartesian(ylim = c(0, 0.03)) +
-  labs(x = "Position (Mb)", y = "4-fold diversity",
-       subtitle = sprintf("observed (blue) and predicted (green); arms t = %.1e, pericentromeres t = %.1e",
-                          best_t$t[best_t$region == "arm"], best_t$t[best_t$region == "pericentromere"])) +
-  theme_bw(base_size = 16) +
-  theme(strip.background = element_blank())
-p_pi
+# r2 of all chromosomes together, with per-chromosome fits
+r2_chrfit <- cor(all_windows$pi_obs[use], all_windows$pi_pred_chr[use])^2
+r2_chrfit
 
 
-#### 10. Save ####
-ggsave(paste0(out_dir, "bgs_t_correlation_arm_peri.png"), p_cor, width = 160, height = 110, units = "mm", dpi = 600, bg = "white")
-ggsave(paste0(out_dir, "bgs_pi_observed_predicted.png"),  p_pi,  width = 300, height = 100, units = "mm", dpi = 600, bg = "white")
+# Local t for every window (windows within +/- half) 
+u_grid <- 10^seq(-14, -5, by = 0.05)     # u values to try
 
-p_cor
-```
-## Local t
-
-```{r}
-#### 11. Local t: best t for every window, using windows within +/- half ####
-half <- 2e6                                   # local region = window +/- 2 Mb
-
-best_local_t <- function(rows) {
-  ll <- sapply(seq_along(t_values), function(k)
-    optimize(loglik, interval = log(c(1e-14, 1e-5)), k = k, rows = rows, maximum = TRUE)$objective)
-  t_values[which.max(ll)]
-}
-
-all_windows$t_local <- NA
-for (i in which(use)) {
+local_fit <- function(i) {
   rows <- use & all_windows$chromosome == all_windows$chromosome[i] &
           abs(all_windows$mid - all_windows$mid[i]) <= half
-  if (sum(rows) >= 10) all_windows$t_local[i] <- best_local_t(rows)
+  idx <- which(rows)
+  if (length(idx) < 5) return(NA)
+
+  d  <- all_windows$diffs[idx]
+  n  <- all_windows$comps[idx]
+  ll_best <- -Inf
+  t_best  <- NA
+
+  for (k in seq_along(t_values)) {
+    B   <- exp(-outer(S[idx, k], u_grid))          # windows x u values
+    pi0 <- sum(d) / colSums(n * B)                 # one pi0 per u
+    p   <- pmin(pmax(sweep(B, 2, pi0, "*"), 1e-12), 0.999999)
+    ll  <- colSums(d * log(p) + (n - d) * log(1 - p))
+    ll[!is.finite(ll)] <- -Inf                     # broken u values -> worst score
+    if (max(ll) > ll_best) {
+      ll_best <- max(ll)
+      t_best  <- t_values[k]
+    }
+  }
+  t_best
 }
 
+idx_use <- which(use)     # windows used for fitting
+all_windows$t_local <- NA
+
+pb <- txtProgressBar(min = 0, max = length(idx_use), style = 3)
+for (j in seq_along(idx_use)) {
+  i <- idx_use[j]
+  all_windows$t_local[i] <- tryCatch(local_fit(i), error = function(e) NA)
+  setTxtProgressBar(pb, j)
+}
+close(pb)
+
 local_t <- all_windows %>%
-  dplyr::filter(!is.na(t_local),
-                t_local > min(t_values), t_local < max(t_values))   # drop estimates stuck at the grid edges
+  dplyr::filter(!is.na(t_local), t_local > min(t_values), t_local < max(t_values))   # drop grid-edge estimates
+
+local_t %>%
+  dplyr::group_by(region) %>%
+  dplyr::summarise(n_windows = dplyr::n(),
+                   median_t  = median(t_local),
+                   q25       = quantile(t_local, 0.25),
+                   q75       = quantile(t_local, 0.75))
 
 
-#### 12. Distribution of local t, arms vs pericentromeres ####
-p_tdist <- ggplot(local_t, aes(t_local, fill = region)) +
-  geom_histogram(aes(y = after_stat(density)), bins = 30, position = "identity", alpha = 0.6) +
-  geom_vline(data = dplyr::filter(best_t, region != "genome"),
-             aes(xintercept = t, colour = region), linetype = "dashed", linewidth = 0.8, show.legend = FALSE) +
-  scale_fill_manual(values = c(arm = "steelblue", pericentromere = "firebrick")) +
-  scale_colour_manual(values = c(arm = "steelblue", pericentromere = "firebrick")) +
-  scale_x_log10(breaks = 10^(-6:0), labels = scales::label_math(10^.x, format = log10)) +
-  labs(x = "Local estimate of t", y = "Density", fill = NULL) +
-  theme_bw(base_size = 16)
-p_tdist
+# genome-wide fit vs per-chromosome fit 
+r2_table <- all_windows[use, ] %>%
+  dplyr::group_by(chromosome) %>%
+  dplyr::summarise(r2_genome_fit = cor(pi_obs, pi_pred)^2,
+                   r2_chr_fit    = cor(pi_obs, pi_pred_chr)^2,
+                   .groups = "drop") %>%
+  dplyr::left_join(fit_chr %>% dplyr::select(chromosome, t_chr = t), by = "chromosome") %>%
+  dplyr::bind_rows(data.frame(chromosome    = "All",
+                              r2_genome_fit = r_gw^2,
+                              r2_chr_fit    = r2_chrfit,
+                              t_chr         = NA))
 
-local_t %>% dplyr::group_by(region) %>%
-  dplyr::summarise(median_t = median(t_local), n_windows = dplyr::n())
 
-ggsave(paste0(out_dir, "bgs_local_t_distribution.png"), p_tdist,
-       width = 160, height = 110, units = "mm", dpi = 600, bg = "white")
+# r2 on pi relative to the chromosome mean (same scale as the Murphy panels)
+r2_rel <- all_windows[use, ] %>%
+  dplyr::group_by(chromosome) %>%
+  dplyr::mutate(obs_rel  = pi_obs  / mean(pi_obs),
+                pred_rel = pi_pred / mean(pi_pred)) %>%
+  dplyr::ungroup() %>%
+  dplyr::summarise(r2 = cor(obs_rel, pred_rel)^2) %>%
+  dplyr::pull(r2)
 ```
+
+## Plot t
+```{r}
+library(patchwork)
+theme_set(theme_bw(base_size = 25, base_family = "Helvetica"))
+# Observed vs predicted pi
+r_gw  <- cor(all_windows$pi_obs[use], all_windows$pi_pred[use])
+r2_chr <- all_windows[use, ] %>%
+  dplyr::group_by(chromosome) %>%
+  dplyr::summarise(label = sprintf("r² = %.2f", cor(pi_obs, pi_pred)^2))
+p_pi <- ggplot(all_windows[use, ], aes(mid / 1e6)) +
+  geom_rect(data = peri_centromeres, inherit.aes = FALSE,
+            aes(xmin = start / 1e6, xmax = end / 1e6, ymin = -Inf, ymax = Inf), fill = "#FF671A", alpha = 0.1) +
+  geom_rect(data = centromeres, inherit.aes = FALSE,
+            aes(xmin = start / 1e6, xmax = stop / 1e6, ymin = -Inf, ymax = Inf), fill = "grey80") +
+  geom_point(aes(y = pi_obs), colour = "#5B91A3", alpha = 0.4, size = 1.2) +
+  geom_smooth(aes(y = pi_obs, group = side), colour = "#5B91A3", method = "loess",
+              span = 0.3, se = FALSE, linewidth = 1) +
+  geom_line(aes(y = pi_pred, group = side), colour = "#396000", linewidth = 1.6) +
+  geom_text(data = r2_chr, aes(x = Inf, y = Inf, label = label),
+            hjust = 1.1, vjust = 1.5, size = 7, inherit.aes = FALSE) +
+  facet_wrap(~ chromosome, scales = "free_x", nrow = 1) +
+  coord_cartesian(ylim = c(0, 0.03)) +
+  scale_y_continuous(
+    name   = expression(pi ~ "thaliana"),
+    labels = function(x) format(x, scientific = FALSE),
+    sec.axis = sec_axis(~ ., name = expression("predicted" ~ pi),
+                        labels = function(x) format(x, scientific = FALSE))) +
+      labs(x = "Position (Mb)",
+       subtitle = sprintf("genome-wide t = %.1e, r² = %.2f, window = %d kb",
+                          best$t, r2_rel, win / 1000))  +
+   theme(strip.background = element_blank(),
+        plot.subtitle = element_text(margin = margin(t = 15, b = 0)),
+        axis.title.y.left  = element_text(colour = "#5B91A3"),
+        axis.text.y.left   = element_text(colour = "#5B91A3"),
+        axis.title.y.right = element_text(colour = "#396000"),
+        axis.text.y.right  = element_text(colour = "#396000"))
+
+# Distribution of local t 
+p_tdist <- ggplot(local_t, aes(t_local, colour = region, fill = region)) +
+  geom_density(alpha = 0.3, linewidth = 1.2, adjust = 1) +
+  geom_vline(xintercept = best$t, linetype = "dashed", linewidth = 1) +
+  scale_colour_manual(values = c(arm = "#131B2B", pericentromere = "#FF671A")) +
+  scale_fill_manual(values = c(arm = "#131B2B", pericentromere = "#FF671A")) +
+  scale_x_log10(breaks = 10^(-6:0), labels = scales::label_math(10^.x, format = log10)) +
+  labs(x = "Local estimate of t", y = "Density", colour = NULL, fill = NULL) +
+  theme(legend.position = "top",
+        legend.margin = margin(t = 15, r = 0, b = 0, l = 0),
+        legend.box.spacing = unit(0, "pt"),
+        legend.background = element_blank())
+## Combine plot 
+p_combined <- (p_pi | p_tdist) +
+  plot_layout(widths = c(3, 1)) +
+  plot_annotation(tag_levels = "A") &
+  theme(plot.tag = element_text(size = 32))
+
+save_figure <- function(plot, filename, width, height, units = "mm") {
+  ggsave(paste0(filename, ".png"), plot, width = width, height = height, units = units,
+         dpi = 600, bg = "white")
+  ggsave(paste0(filename, ".tif"), plot, width = width, height = height, units = units,
+         dpi = 600, compression = "lzw", bg = "white")
+  ggsave(paste0(filename, ".eps"), plot, width = width, height = height, units = units,
+         device = cairo_ps, fallback_resolution = 600, bg = "white")
+}
+
+save_figure(p_combined,
+            "/groups/nordborg/projects/genome_organization/manuscript/04_output/figures/F3_S1_100kb_bgs_pi_t_multipanel",
+            width = 500, height = 180)
+```
+## Plot the output of the Murphy model
+```{r}
+murphy_bs <- fread("/groups/nordborg/projects/genome_organization/manuscript/04_output/background_selection_model/murphy_bs_model/bgs_diversity_100kb.csv")
+```
+
+```{r}
+library(patchwork)
+
+murphy <- murphy_bs %>%
+  mutate(chromosome = sub("chr", "Chr", chrom),
+         mid        = (win_start + win_end) / 2) %>%
+  group_by(chromosome) %>%
+  mutate(chr_mean = median(pi_obs[pi_obs_rel > 0] / pi_obs_rel[pi_obs_rel > 0], na.rm = TRUE)) %>%
+  ungroup() %>%
+  mutate(pred_uniform = pred_uniform_genome_rel * chr_mean,      # back to real pi
+         pred_map     = pred_map_genome_rel     * chr_mean) %>%
+  filter(excluded == 0) %>%
+  left_join(centromeres %>% dplyr::select(chromosome, start), by = "chromosome") %>%
+  mutate(side = ifelse(mid < start, "left", "right")) %>%
+  dplyr::select(-start)
+
+# Report only genome-wide r2
+murphy_panel <- function(pred_col, title) {
+  d <- murphy %>% mutate(pi_pred = .data[[pred_col]])
+  r2_all <- cor(d$pi_obs, d$pi_pred, use = "complete.obs")^2
+  ggplot(d, aes(mid / 1e6)) +
+    geom_rect(data = peri_centromeres, inherit.aes = FALSE,
+              aes(xmin = start / 1e6, xmax = end / 1e6, ymin = -Inf, ymax = Inf), fill = "#FF671A", alpha = 0.1) +
+    geom_rect(data = centromeres, inherit.aes = FALSE,
+              aes(xmin = start / 1e6, xmax = stop / 1e6, ymin = -Inf, ymax = Inf), fill = "grey80") +
+    geom_point(aes(y = pi_obs), colour = "#5B91A3", alpha = 0.4, size = 1.2) +
+    geom_smooth(aes(y = pi_obs, group = side), colour = "#5B91A3", method = "loess",
+                span = 0.3, se = FALSE, linewidth = 1) +
+    geom_line(aes(y = pi_pred, group = side), colour = "#396000", linewidth = 1.6) +
+    facet_wrap(~ chromosome, scales = "free_x", nrow = 1) +
+    coord_cartesian(ylim = c(0, 0.03)) +
+    scale_y_continuous(
+      name   = expression(pi ~ "thaliana"),
+      labels = function(x) format(x, scientific = FALSE),
+      sec.axis = sec_axis(~ ., name = expression("predicted" ~ pi),
+                          labels = function(x) format(x, scientific = FALSE))) +
+    labs(x = "Position (Mb)",
+         subtitle = sprintf("%s, r² = %.2f, window = 100 kb", title, r2_all)) +
+    theme(strip.background = element_blank(),
+          plot.subtitle = element_text(margin = margin(t = 15, b = 0)),
+          axis.title.y.left  = element_text(colour = "#5B91A3"),
+          axis.text.y.left   = element_text(colour = "#5B91A3"),
+          axis.title.y.right = element_text(colour = "#396000"),
+          axis.text.y.right  = element_text(colour = "#396000"))
+}
+
+
+p_murphy_uni <- murphy_panel("pred_uniform", "uniform mutation rate")
+p_murphy_map <- murphy_panel("pred_map",     "mutation-rate map")
+
+#  A (simple model) / B / C
+p_models <- p_pi / p_murphy_uni / p_murphy_map +
+  plot_annotation(tag_levels = "A") &
+  theme(plot.tag = element_text(size = 36))
+
+save_figure(p_models,
+            "/groups/nordborg/projects/genome_organization/manuscript/04_output/figures/F3_ABC_bgs_models",
+            width = 500, height = 450)
+```
+
+
 
