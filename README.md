@@ -22,6 +22,7 @@ neighbourhood matching their ancestral one.
 | *A. lyrata* genomes | 31 | ([assemblies](https://www.ebi.ac.uk/ena/browser/view/PRJEB73474))  |
 | Recombination rates  | 2 | ([Supplementary Data 2–3](https://www.nature.com/articles/s41467-022-31509-8#data-availability))|
 | Mutation rates  | 2 | ([File S1, Mutation list](https://doi.org/10.25386/genetics.6456065.))|
+| Methylation data | 3 | ([CpG,CHH,CHG in controls](https://seqout.org/s/GSM5292517))|
 | Capsella genomes  | 3 | ([source](https://capsella.uk/download/))|
 
 ## Repository layout
@@ -36,10 +37,11 @@ inputs, outputs and usage.
 5. [Nucleotide diversity (π) and divergence (d<sub>XY</sub>)](scripts/05_diversity_divergence)
 6. [Mutation rate estimation](scripts/06_mutation_rate)
 7. [Recombination rate analysis (cM/Mb)](scripts/07_recombination_rate)
-8. [dN/dS estimates](scripts/08_dnds) for *A. thaliana*
+8. [PN/PS estimates](scripts/08_dnds) for *A. thaliana*
 9. [Background selection](scripts/09_background_selection)
 10. [Expression and enrichment analysis](scripts/10_expression_and_enrichment)
-11. [Analysis of single moved genes](scripts/11_single_moved_genes)
+11. [GC content and methylation](scripts/11_gc_content_and_methylation)
+12. [Analysis of single moved genes](scripts/11_single_moved_genes)
 
 ## Figures 
 
