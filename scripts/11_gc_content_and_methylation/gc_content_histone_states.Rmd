@@ -1,0 +1,150 @@
+---
+title: "gc_content_and_histone_states"
+output: html_document
+date: "2026-11-19"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+library(data.table)
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(patchwork)
+```
+
+```{r}
+# Set up the window size 
+# Window settings: 500kb windows, 250kb step (50% overlap)
+indir  <- "/groups/nordborg/projects/genome_organization/manuscript/01_data/methylation_data/"
+step   <- 250000
+chroms <- paste0("Chr", 1:5)
+
+# Read diversity (already in 500kb/250kb windows, 1-based)
+diversity <- read.csv2("/groups/nordborg/projects/genome_organization/manuscript/04_output/divergence_diversity_thal_lyr/diversity_divergence.csv", header = TRUE)
+
+# Read centromeres
+centromeres <- read.csv2("/groups/nordborg/projects/genome_organization/manuscript/01_data/tair10/centr_boundaries_wlodzimierz2023.txt", header = TRUE, sep = "\t") %>%
+  mutate(start = as.numeric(start), stop = as.numeric(stop), chromosome = paste0("Chr", chrom)) %>%
+  na.omit()
+
+# Read histone states
+histone_states <- read.csv2("/groups/nordborg/projects/genome_organization/manuscript/04_output/chromatin_states/chromatin_states_in_windows_500kb_250kb_sliding.csv", header = TRUE)
+hist <- histone_states %>%
+  filter(merged_state %in% c("CH", "E")) %>%
+  mutate(chromosome = paste0("Chr", chrom), window_start = window_start + 1, pct = as.numeric(pct)) %>%
+  dplyr::select(chromosome, window_start, merged_state, pct) %>%
+  pivot_wider(names_from = merged_state, values_from = pct, names_prefix = "pct_")
+
+# Expression data
+expression_data <- read.csv2("/groups/nordborg/projects/genome_organization/manuscript/01_data/expression_thaliana/klepnikova_salmon_500kb_250slide.csv")
+# Match diversity
+expr <- expression_data %>%
+  mutate(chromosome = chr, window_start = window + 1) %>%
+  dplyr::select(chromosome, window_start, expression, n_genes)
+```
+
+
+```{r}
+# Bin methylation (Control) into the same 500kb/250kb windows
+bin_file <- function(file, context) {
+  dt <- fread(file.path(indir, file), select = c("chr", "base", "coverage", "freqC")) %>%
+    filter(chr %in% chroms) %>%
+    mutate(meth_reads = freqC / 100 * coverage)
+  bind_rows(
+    dt %>% mutate(window = floor(base / step) * step),
+    dt %>% mutate(window = floor(base / step) * step - step)
+  ) %>%
+    filter(window >= 0) %>%
+    group_by(chr, window) %>%
+    dplyr::summarise(methylation = 100 * sum(meth_reads) / sum(coverage), .groups = "drop") %>%
+    mutate(chromosome = chr, window_start = window + 1, context = context) %>%   # 1-based, to match diversity
+    dplyr::select(chromosome, window_start, context, methylation)
+}
+
+meth <- bind_rows(
+  bin_file("GSM5292517_SM3_CpG.txt", "CpG"),
+  bin_file("GSM5292517_SM3_CHG.txt", "CHG"),
+  bin_file("GSM5292517_SM3_CHH.txt", "CHH")
+) %>%
+  pivot_wider(names_from = context, values_from = methylation, names_prefix = "meth_")
+
+head(meth)
+
+# GC content (100kb bins), averaged into the same 500kb/250kb windows
+gc100 <- fread("/groups/nordborg/projects/genome_organization/manuscript/polymorphism_pattern_athaliana/scripts/11_gc_content/gc_100kb.txt",
+               col.names = c("chromosome", "window", "gc"))
+
+gc <- bind_rows(
+  gc100 %>% mutate(win = floor(window * 100000 / step) * step),
+  gc100 %>% mutate(win = floor(window * 100000 / step) * step - step)
+) %>%
+  filter(win >= 0) %>%
+  group_by(chromosome, window_start = win + 1) %>%   # 1-based, to match diversity
+  dplyr::summarise(gc = mean(gc, na.rm = TRUE), .groups = "drop")
+
+head(gc100)
+```
+## Join everything into one table 
+```{r}
+windows <- diversity %>%
+  left_join(meth, by = c("chromosome", "window_start")) %>%
+  left_join(hist, by = c("chromosome", "window_start")) %>%
+  left_join(expr, by = c("chromosome", "window_start")) %>%
+  left_join(gc,   by = c("chromosome", "window_start")) %>%
+  left_join(centromeres %>% dplyr::select(chromosome, centr_start = start, centr_stop = stop), by = "chromosome") %>%
+  mutate(dist_to_centromere = abs((window_start + window_end) / 2 - (centr_start + centr_stop) / 2) / 1e6) %>%
+  filter(!(window_start <= centr_stop + 250000 & window_end >= centr_start - 250000))   # drop centromere ±250kb
+
+colSums(is.na(windows))   # gc should be ~0 NAs   # drop centromere ±250kb
+```
+# Scatterplot with all features 
+```{r}
+scatter_plot <- function(data, x, xlab, y = "avg_pi_window_thaliana", ylab = expression(pi[thaliana])) {
+  rho <- cor(data[[x]], data[[y]], method = "spearman", use = "complete.obs")
+  ggplot(data, aes(.data[[x]], .data[[y]], color = dist_to_centromere)) +
+    geom_point(size = 1.5, na.rm = TRUE) +
+    geom_smooth(method = "lm", se = FALSE, color = "black", linewidth = 0.8, na.rm = TRUE) +
+    annotate("text", x = Inf, y = -Inf, hjust = 1.1, vjust = -0.5, size = 7, label = sprintf("\u03c1 = %.2f", rho)) +
+    scale_color_gradient(low = "#67001f", high = "#d1e5f0", name = "Distance to\ncentromere (Mb)") +
+    labs(x = xlab, y = ylab) +
+    theme_bw(base_size = 22, base_family = "Helvetica")
+}
+
+p_A <- scatter_plot(windows, "meth_CpG",   "CpG methylation (%)")
+p_B <- scatter_plot(windows, "meth_CHH",   "CHH methylation (%)") + labs(y = NULL)
+p_C <- scatter_plot(windows, "meth_CHG",   "CHG methylation (%)") + labs(y = NULL)
+p_D <- scatter_plot(windows, "pct_CH",     "Heterochromatin (% of window)") + labs(y = NULL)
+p_E <- scatter_plot(windows, "pct_E",      "Euchromatin (% of window)")
+p_F <- scatter_plot(windows, "expression", "Expression") + labs(y = NULL)
+p_G <- scatter_plot(windows, "gc",         "GC content") + labs(y = NULL)
+
+p_scatter <- p_A + p_B + p_C + p_D + p_E + p_F + p_G + guide_area() +
+  plot_layout(design = "ABCD
+                        EFGH",
+              guides = "collect") +
+  plot_annotation(tag_levels = "A") &
+  theme(plot.tag = element_text(size = 22, family = "Helvetica"),
+        legend.key.height = unit(12, "mm"),
+        legend.key.width  = unit(5, "mm"),
+        legend.title = element_text(size = 16),
+        legend.text  = element_text(size = 14))
+
+p_scatter
+p_scatter
+
+save_figure <- function(plot, filename, width, height, units = "mm") {
+  ggsave(paste0(filename, ".png"), plot, width = width, height = height, units = units, dpi = 600, bg = "white")
+  ggsave(paste0(filename, ".tif"), plot, width = width, height = height, units = units, dpi = 600, compression = "lzw", bg = "white")
+  ggsave(paste0(filename, ".eps"), plot, width = width, height = height, units = units, device = cairo_ps, fallback_resolution = 600, bg = "white")
+}
+
+save_figure(p_scatter,
+            "/groups/nordborg/projects/genome_organization/manuscript/04_output/figures/F5_diversity_vs_features",
+            width = 400, height = 230)
+```
+
+
