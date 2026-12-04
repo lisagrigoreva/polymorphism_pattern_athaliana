@@ -1,0 +1,81 @@
+---
+title: "pnps"
+output: html_document
+date: "2026-12-04"
+---
+
+```{r}
+# Read diversity in 4- and 0-fold degenerate sites 
+pi_4fold_thal <- fread("/groups/nordborg/projects/genome_organization/manuscript/04_output/diversity_thaliana/1to1_orth_genes_thal_27g_tair10_based_4fold_pi.txt", header=TRUE, sep='\t') %>% na.omit() %>% distinct()
+pi_0fold_thal <- fread("/groups/nordborg/projects/genome_organization/manuscript/04_output/diversity_thaliana/1to1_orth_genes_thal_27g_tair10_based_0fold_pi.txt", header=TRUE, sep='\t') %>% na.omit() %>% distinct()
+```
+
+```{r}
+# Pericentromeres and centromeres defenition 
+peri_centromeres <- data.frame(
+  chromosome   = c("Chr1", "Chr2", "Chr3", "Chr4", "Chr5"),
+  start = c(8500000, 0, 9250000, 1000000, 8500000),
+  end   = c(24500000, 10500000, 17250000, 11000000, 18000000)
+)
+centromeres <- read.csv2('/groups/nordborg/projects/genome_organization/manuscript/01_data/tair10/centr_boundaries_wlodzimierz2023.txt',header=T, sep="\t")
+centromeres$start <- as.numeric(centromeres$start)
+centromeres$stop <-as.numeric(centromeres$stop)
+centromeres <- centromeres %>% mutate(chromosome = paste0("Chr", chrom))
+# centromere midpoints (TAIR10 centromere cores)
+centromeres <- data.frame(
+  chromosome = c("Chr1", "Chr2", "Chr3", "Chr4", "Chr5"),
+  cen_mid    = c((14841148 + 17216861) / 2, (3607929 + 3796110) / 2,
+                 (13596352 + 15826119) / 2, (3956520 + 4158290) / 2,
+                 (12402001 + 15178500) / 2))
+```
+## Calculate pn/ps
+```{r}
+wsize <- 100000 
+
+pN <- pi_0fold_thal %>%
+  mutate(window = floor(window_pos_1 / wsize)) %>%
+  group_by(chromosome, window) %>%
+  dplyr::summarise(N_diffs = sum(count_diffs), N_comps = sum(count_comparisons), .groups = "drop")
+
+pS <- pi_4fold_thal %>%
+  mutate(window = floor(window_pos_1 / wsize)) %>%
+  group_by(chromosome, window) %>%
+  dplyr::summarise(S_diffs = sum(count_diffs), S_comps = sum(count_comparisons),
+                   n_sites = n(), .groups = "drop")
+
+pnps_win <- inner_join(pN, pS, by = c("chromosome", "window")) %>%
+  mutate(mid  = (window + 0.5) * wsize,
+         pN   = N_diffs / N_comps,
+         pS   = S_diffs / S_comps,
+         pNpS = pN / pS) %>%
+  filter(n_sites >= 100, pS > 0) %>% # Filter ! based on number of sites
+  left_join(peri_centromeres, by = "chromosome") %>%
+  mutate(region = ifelse(mid >= start & mid <= end, "pericentromere", "arm")) %>%
+  dplyr::select(-start, -end)
+
+table(pnps_win$region)
+
+# summarize pericentromeres and arms 
+pnps_region <- pnps_win %>%
+  group_by(region) %>%
+  dplyr::summarise(pN = sum(N_diffs) / sum(N_comps),
+                   pS = sum(S_diffs) / sum(S_comps),
+                   pNpS = pN / pS)
+pnps_region
+
+wilcox.test(pNpS ~ region, data = pnps_win)
+
+p_pnps <- ggplot(pnps_win, aes(region, pNpS, fill = region)) +
+  geom_boxplot(outlier.shape = NA, alpha = 0.5) +
+  geom_jitter(width = 0.15, size = 1, alpha = 0.3) +
+  scale_fill_manual(values = c(arm = "#131B2B", pericentromere = "#FF671A")) +
+  coord_cartesian(ylim = c(0, quantile(pnps_win$pNpS, 0.98))) +
+  labs(x = NULL, y = "pN/pS") +
+  theme_bw(base_size = 25, base_family = "Helvetica") +
+  theme(legend.position = "none")
+
+save_figure(p_pnps,
+            "/groups/nordborg/projects/genome_organization/manuscript/04_output/figures/F3_S2_pnps",
+            width = 150, height = 150)
+
+```
